@@ -77,16 +77,19 @@ func run() error {
 		}
 	}()
 
-	greetService := application.NewGreetService(dbinfra.NewPostgresGreetingRepository(db))
+	deviceTokens := dbinfra.NewPostgresDeviceTokenRepository(db)
 
-	greetRoutes, err := connectinfra.RoutesWithJWTSettings(greetService, jwtSettings)
+	serviceRoutes, err := connectinfra.RoutesWithJWTSettings(
+		jwtSettings,
+		application.NewDeviceTokenService(deviceTokens),
+	)
 	if err != nil {
 		return fmt.Errorf("build handler: %w", err)
 	}
 
 	handler := httpapi.NewHandler(
 		httpapi.HealthRoutes(httpapi.ReadinessCheck{Name: "database", Check: db.PingContext}),
-		greetRoutes,
+		serviceRoutes,
 	)
 
 	httpServer := &http.Server{
