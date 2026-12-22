@@ -1,0 +1,87 @@
+name: Check Generated Code
+
+on:
+    pull_request:
+    push:
+        branches: [main]
+
+permissions:
+    contents: read
+
+jobs:
+    proto-gen-check:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+
+            - name: Detect changes
+              id: changes
+              uses: pj-hoakari/actions/detect-changes@e0ffe48f766307783a545c33bc29d58362094572 # v20261113.0.0
+              with:
+                  paths: |
+                      proto/**
+                      gen/**
+                      buf.yaml
+                      buf.gen.go.yaml
+                      go.mod
+                      go.sum
+                      mise.toml
+                      Taskfile.yml
+                      .github/workflows/proto-gen-check.yml
+
+            - name: Set up Go
+              if: steps.changes.outputs.changed == 'true'
+              uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+              with:
+                  go-version-file: go.mod
+                  cache: true
+
+            - name: Check generated connect-go code
+              if: steps.changes.outputs.changed == 'true'
+              uses: pj-hoakari/actions/proto-check@e0ffe48f766307783a545c33bc29d58362094572 # v20261113.0.0
+              with:
+                  generate-task: proto:gen:go
+                  generated-path: gen/
+
+    proto-breaking:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+
+            - name: Detect changes
+              id: changes
+              uses: pj-hoakari/actions/detect-changes@e0ffe48f766307783a545c33bc29d58362094572 # v20261113.0.0
+              with:
+                  paths: |
+                      proto/**
+                      gen/**
+                      buf.yaml
+                      buf.gen.go.yaml
+                      go.mod
+                      go.sum
+                      mise.toml
+                      Taskfile.yml
+                      .github/workflows/proto-gen-check.yml
+
+            - name: Set up Go
+              if: steps.changes.outputs.changed == 'true'
+              uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+              with:
+                  go-version-file: go.mod
+                  cache: true
+
+            - name: Set up mise
+              if: steps.changes.outputs.changed == 'true'
+              uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+              with:
+                  install_args: buf task
+
+            - name: Check breaking changes
+              if: steps.changes.outputs.changed == 'true'
+              run: task proto:breaking
