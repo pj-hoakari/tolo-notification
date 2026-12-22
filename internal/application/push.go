@@ -11,7 +11,7 @@ import (
 	"github.com/pj-hoakari/tolo-notification/internal/tenantctx"
 )
 
-const sendTimeout = 4 * time.Second
+const sendTimeout = 2 * time.Second
 
 type PushSender interface {
 	Send(ctx context.Context, message domain.PushMessage, devices []domain.DeviceToken) ([]domain.FailureReason, error)
