@@ -22,9 +22,15 @@ var clientErrors = []struct {
 }{
 	{domain.ErrInvalidDeviceID, connectrpc.CodeInvalidArgument, "device_id must be 1 to 255 bytes and not blank"},
 	{domain.ErrInvalidFCMToken, connectrpc.CodeInvalidArgument, "fcm_token must be 1 to 2048 bytes and not blank"},
+	{domain.ErrTenantRequired, connectrpc.CodeInvalidArgument, "tenant_id is required"},
+	{domain.ErrEventRequired, connectrpc.CodeInvalidArgument, "event_id is required"},
+	{domain.ErrTitleRequired, connectrpc.CodeInvalidArgument, "message.title is required"},
+	{domain.ErrRecipientsRequired, connectrpc.CodeInvalidArgument, "recipient_user_ids must name at least one user and no empty ID"},
 	{dbinfra.ErrTransactionAborted, connectrpc.CodeAborted, "transaction aborted; retry"},
 	{tenantctx.ErrMissing, connectrpc.CodePermissionDenied, "tenant ID is missing from the token"},
 	{tenantctx.ErrSubjectMissing, connectrpc.CodePermissionDenied, "subject is missing from the token"},
+	{tenantctx.ErrMismatch, connectrpc.CodePermissionDenied, "tenant ID does not match the token"},
+	{tenantctx.ErrEventMismatch, connectrpc.CodePermissionDenied, "event ID does not match the token"},
 }
 
 func connectError(ctx context.Context, err error) *connectrpc.Error {

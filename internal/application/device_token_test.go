@@ -28,8 +28,9 @@ func withCaller(tenant, subject string) context.Context {
 }
 
 type fakeTokens struct {
-	stored []domain.DeviceToken
-	err    error
+	stored     []domain.DeviceToken
+	err        error
+	discardErr error
 }
 
 func (f *fakeTokens) Register(_ context.Context, token domain.DeviceToken) error {
@@ -44,6 +45,28 @@ func (f *fakeTokens) Unregister(_ context.Context, tenant, user, device string) 
 	})
 
 	return f.err
+}
+
+func (f *fakeTokens) ListByUsers(_ context.Context, tenant string, users []string) ([]domain.DeviceToken, error) {
+	var found []domain.DeviceToken
+
+	for _, token := range f.stored {
+		if token.TenantPublicID == tenant && slices.Contains(users, token.UserID) {
+			found = append(found, token)
+		}
+	}
+
+	return found, f.err
+}
+
+func (f *fakeTokens) Discard(_ context.Context, token domain.DeviceToken) error {
+	if f.discardErr != nil {
+		return f.discardErr
+	}
+
+	f.stored = slices.DeleteFunc(f.stored, func(stored domain.DeviceToken) bool { return stored == token })
+
+	return nil
 }
 
 func TestDeviceTokenBelongsToTheCallerOfTheToken(t *testing.T) {

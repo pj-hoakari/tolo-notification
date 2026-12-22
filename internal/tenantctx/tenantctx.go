@@ -6,7 +6,8 @@
 // interceptor (internal-jwt-handling/interceptor) verified for the call. This
 // package is read-only: it exposes only the claims that may drive an
 // authorization decision, keeping the raw claim set out of the application
-// layer, and pairs them with the tenant boundary check VerifyOwnership.
+// layer, and pairs them with the boundary checks VerifyOwnership and
+// VerifyEvent.
 //
 // It is deliberately kept out of the domain layer: whether a caller may act on
 // a given tenant is contextual authorization, not an intrinsic domain
@@ -31,6 +32,8 @@ var (
 	// ErrMismatch indicates a tenant-scoped operation targets a tenant other
 	// than the authenticated one carried in the context.
 	ErrMismatch = errors.New("tenant ID does not match context")
+
+	ErrEventMismatch = errors.New("event ID does not match context")
 )
 
 // SubjectFromContext returns the authenticated subject carried in the verified
@@ -79,6 +82,20 @@ func VerifyOwnership(ctx context.Context, tenantPublicID string) error {
 
 	if contextTenantPublicID != tenantPublicID {
 		return ErrMismatch
+	}
+
+	return nil
+}
+
+func VerifyEvent(ctx context.Context, eventPublicID string) error {
+	claims, ok := internaljwt.ClaimsFromContext(ctx)
+	if !ok {
+		return nil
+	}
+
+	contextEventPublicID := strings.TrimSpace(claims.EventPublicID)
+	if contextEventPublicID != "" && contextEventPublicID != eventPublicID {
+		return ErrEventMismatch
 	}
 
 	return nil

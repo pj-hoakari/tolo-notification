@@ -251,3 +251,46 @@ func TestQueriesAreTracedWithoutTheToken(t *testing.T) {
 		t.Error("no span carries the INSERT statement")
 	}
 }
+
+func TestListByUsersStaysWithinTheTenantAndTheUsers(t *testing.T) {
+	repository := newTestRepository(t)
+	wanted := []domain.DeviceToken{
+		deviceToken(tenantA, "user-1", "phone", "token-1"),
+		deviceToken(tenantA, "user-1", "tablet", "token-2"),
+		deviceToken(tenantA, "user-2", "phone", "token-3"),
+	}
+
+	register(t, repository, wanted...)
+	register(t, repository,
+		deviceToken(tenantA, "user-3", "phone", "token-4"),
+		deviceToken(tenantB, "user-1", "phone", "token-5"))
+
+	got, err := repository.ListByUsers(context.Background(), tenantA, []string{"user-1", "user-2", "user-9"})
+	if err != nil {
+		t.Fatalf("ListByUsers() error = %v", err)
+	}
+
+	if !slices.Equal(got, wanted) {
+		t.Errorf("ListByUsers() = %+v, want %+v", got, wanted)
+	}
+}
+
+func TestDiscardKeepsATokenRegisteredMeanwhile(t *testing.T) {
+	repository := newTestRepository(t)
+	stale := deviceToken(tenantA, "user-1", "phone", "token-1")
+	fresh := deviceToken(tenantA, "user-1", "phone", "token-2")
+
+	register(t, repository, fresh)
+
+	if err := repository.Discard(context.Background(), stale); err != nil {
+		t.Fatalf("Discard() error = %v", err)
+	}
+
+	assertStored(t, fresh)
+
+	if err := repository.Discard(context.Background(), fresh); err != nil {
+		t.Fatalf("Discard() error = %v", err)
+	}
+
+	assertStored(t)
+}

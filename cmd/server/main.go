@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/pj-hoakari/tolo-notification/internal/application"
 	connectinfra "github.com/pj-hoakari/tolo-notification/internal/infra/connect"
 	dbinfra "github.com/pj-hoakari/tolo-notification/internal/infra/db"
+	"github.com/pj-hoakari/tolo-notification/internal/infra/fcm"
 	"github.com/pj-hoakari/tolo-notification/internal/infra/httpapi"
 	"github.com/pj-hoakari/tolo-notification/internal/logging"
 	"github.com/pj-hoakari/tolo-notification/internal/telemetry"
@@ -57,6 +59,11 @@ func run() error {
 		return errors.New("DATABASE_URL is required")
 	}
 
+	pushSender, err := newPushSender(ctx)
+	if err != nil {
+		return err
+	}
+
 	shutdownTracing, err := telemetry.Setup(ctx)
 	if err != nil {
 		return fmt.Errorf("setup tracing: %w", err)
@@ -81,6 +88,7 @@ func run() error {
 
 	serviceRoutes, err := connectinfra.RoutesWithJWTSettings(
 		jwtSettings,
+		application.NewPushService(deviceTokens, pushSender),
 		application.NewDeviceTokenService(deviceTokens),
 	)
 	if err != nil {
@@ -145,6 +153,28 @@ func newLogger() (*slog.Logger, error) {
 		// Logging cannot correlate them with the trace.
 		ProjectID: os.Getenv("GOOGLE_CLOUD_PROJECT"),
 	}), nil
+}
+
+func newPushSender(ctx context.Context) (application.PushSender, error) {
+	projectID := os.Getenv("FCM_PROJECT_ID")
+
+	logOnly, err := strconv.ParseBool(getenv("PUSH_LOG_ONLY", "false"))
+	if err != nil {
+		return nil, fmt.Errorf("read PUSH_LOG_ONLY: %w", err)
+	}
+
+	switch {
+	case projectID != "" && logOnly:
+		return nil, errors.New("set only one of FCM_PROJECT_ID and PUSH_LOG_ONLY=true")
+	case logOnly:
+		slog.Warn("push is log-only; nothing is sent to FCM")
+
+		return fcm.NewLogSender(), nil
+	case projectID != "":
+		return fcm.NewSender(ctx, projectID)
+	default:
+		return nil, errors.New("FCM_PROJECT_ID or PUSH_LOG_ONLY=true is required")
+	}
 }
 
 // shutdownTracingWithTimeout flushes pending spans on a fresh context, because

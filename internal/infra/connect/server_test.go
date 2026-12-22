@@ -19,6 +19,7 @@ import (
 
 	notificationv1 "github.com/pj-hoakari/tolo-notification/gen/tolo/notification/v1"
 	"github.com/pj-hoakari/tolo-notification/gen/tolo/notification/v1/notificationv1connect"
+	"github.com/pj-hoakari/tolo-notification/internal/application"
 	"github.com/pj-hoakari/tolo-notification/internal/tenantctx"
 )
 
@@ -142,7 +143,18 @@ func newTestClient(t *testing.T, routes func(*http.ServeMux)) *connectrpc.Client
 func newVerifiedClient(t *testing.T, tokenVerifier *verifier.Verifier, deviceTokens *fakeDeviceTokens) *connectrpc.Client {
 	t.Helper()
 
-	routes, err := RoutesWithVerifier(tokenVerifier, deviceTokens)
+	return newVerifiedClientFor(t, tokenVerifier, &fakePushes{}, deviceTokens)
+}
+
+func newVerifiedClientFor(
+	t *testing.T,
+	tokenVerifier *verifier.Verifier,
+	pushes application.PushUseCases,
+	deviceTokens application.DeviceTokenUseCases,
+) *connectrpc.Client {
+	t.Helper()
+
+	routes, err := RoutesWithVerifier(tokenVerifier, pushes, deviceTokens)
 	if err != nil {
 		t.Fatalf("RoutesWithVerifier() error = %v", err)
 	}
@@ -192,7 +204,7 @@ func TestRoutesWithJWTSettings(t *testing.T) {
 		settings := DefaultJWTSettings()
 		settings.JWKSURL = newTestJWKSURL(t, keys)
 
-		routes, err := RoutesWithJWTSettings(settings, &fakeDeviceTokens{})
+		routes, err := RoutesWithJWTSettings(settings, &fakePushes{}, &fakeDeviceTokens{})
 		if err != nil {
 			t.Fatalf("RoutesWithJWTSettings() error = %v", err)
 		}
@@ -208,7 +220,7 @@ func TestRoutesWithJWTSettings(t *testing.T) {
 		settings := DefaultJWTSettings()
 		settings.JWKSURL = ""
 
-		_, err := RoutesWithJWTSettings(settings, &fakeDeviceTokens{})
+		_, err := RoutesWithJWTSettings(settings, &fakePushes{}, &fakeDeviceTokens{})
 		if !errors.Is(err, jwks.ErrMissingURL) {
 			t.Fatalf("RoutesWithJWTSettings() error = %v, want %v", err, jwks.ErrMissingURL)
 		}

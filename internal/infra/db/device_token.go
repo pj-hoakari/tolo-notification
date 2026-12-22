@@ -57,3 +57,42 @@ func (r *PostgresDeviceTokenRepository) Unregister(ctx context.Context, tenantPu
 
 	return nil
 }
+
+func (r *PostgresDeviceTokenRepository) ListByUsers(
+	ctx context.Context,
+	tenantPublicID string,
+	userIDs []string,
+) ([]domain.DeviceToken, error) {
+	var rows []struct {
+		TenantPublicID string `db:"tenant_public_id"`
+		UserID         string `db:"user_id"`
+		DeviceID       string `db:"device_id"`
+		FCMToken       string `db:"fcm_token"`
+	}
+
+	if err := sqlx.SelectContext(ctx, Executor(ctx, r.db), &rows, `
+		SELECT tenant_public_id, user_id, device_id, fcm_token
+		FROM device_tokens
+		WHERE tenant_public_id = $1 AND user_id = ANY($2)
+		ORDER BY user_id, device_id`, tenantPublicID, userIDs); err != nil {
+		return nil, fmt.Errorf("select device tokens: %w", err)
+	}
+
+	tokens := make([]domain.DeviceToken, 0, len(rows))
+	for _, row := range rows {
+		tokens = append(tokens, domain.DeviceToken(row))
+	}
+
+	return tokens, nil
+}
+
+func (r *PostgresDeviceTokenRepository) Discard(ctx context.Context, token domain.DeviceToken) error {
+	if _, err := Executor(ctx, r.db).ExecContext(ctx, `
+		DELETE FROM device_tokens
+		WHERE tenant_public_id = $1 AND user_id = $2 AND device_id = $3 AND fcm_token = $4`,
+		token.TenantPublicID, token.UserID, token.DeviceID, token.FCMToken); err != nil {
+		return fmt.Errorf("discard device token: %w", err)
+	}
+
+	return nil
+}

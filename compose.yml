@@ -35,6 +35,8 @@ services:
         environment:
             DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
             SERVER_ADDR: :8080
+            PUSH_LOG_ONLY: "true"
+            INTERNAL_JWKS_URL: ${INTERNAL_JWKS_URL:-http://gateway:8080/.well-known/jwks.json}
         depends_on:
             migrate:
                 condition: service_completed_successfully

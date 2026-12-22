@@ -174,3 +174,24 @@ func TestVerifyOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyEvent(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		ctx  context.Context
+		want error
+	}{
+		"matches context event":                 {internaljwt.ContextWithClaims(context.Background(), internaljwt.Claims{EventPublicID: "event"}), nil},
+		"differs from context event":            {internaljwt.ContextWithClaims(context.Background(), internaljwt.Claims{EventPublicID: "other"}), tenantctx.ErrEventMismatch},
+		"missing context event is unrestricted": {withTenant(context.Background(), "tenant"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if err := tenantctx.VerifyEvent(tt.ctx, "event"); !errors.Is(err, tt.want) {
+				t.Errorf("VerifyEvent() error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}

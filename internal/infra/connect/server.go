@@ -49,7 +49,11 @@ func DefaultJWTSettings() JWTSettings {
 
 // RoutesWithJWTSettings builds the service routes that verify internal
 // JWTs against the JWKS the settings locate.
-func RoutesWithJWTSettings(settings JWTSettings, deviceTokens application.DeviceTokenUseCases) (func(mux *http.ServeMux), error) {
+func RoutesWithJWTSettings(
+	settings JWTSettings,
+	pushes application.PushUseCases,
+	deviceTokens application.DeviceTokenUseCases,
+) (func(mux *http.ServeMux), error) {
 	cache, err := jwks.New(jwks.Config{
 		URL:             settings.JWKSURL,
 		HTTPClient:      nil,
@@ -69,13 +73,17 @@ func RoutesWithJWTSettings(settings JWTSettings, deviceTokens application.Device
 		return nil, fmt.Errorf("create internal JWT verifier: %w", err)
 	}
 
-	return RoutesWithVerifier(tokenVerifier, deviceTokens)
+	return RoutesWithVerifier(tokenVerifier, pushes, deviceTokens)
 }
 
 // RoutesWithVerifier builds the service routes around a verifier of the
 // internal JWT. The services are guarded by one interceptor built from their
 // merged policy tables, so the credential rules stay declared in the proto.
-func RoutesWithVerifier(tokenVerifier interceptor.TokenVerifier, deviceTokens application.DeviceTokenUseCases) (func(mux *http.ServeMux), error) {
+func RoutesWithVerifier(
+	tokenVerifier interceptor.TokenVerifier,
+	pushes application.PushUseCases,
+	deviceTokens application.DeviceTokenUseCases,
+) (func(mux *http.ServeMux), error) {
 	// The caller sits behind the Service Gateway, so an incoming trace context is
 	// trusted and continued instead of being demoted to a span link.
 	tracing, err := otelconnect.NewServerInterceptor(otelconnect.WithTrustRemote())
@@ -103,7 +111,7 @@ func RoutesWithVerifier(tokenVerifier interceptor.TokenVerifier, deviceTokens ap
 	// Tracing runs before authentication, so a rejected call is still recorded
 	// on the trace it belongs to.
 	server := connectrpc.NewServer(tracing, auth)
-	notificationv1connect.RegisterNotificationServiceHandler(server, notificationv1connect.UnimplementedNotificationServiceHandler{})
+	notificationv1connect.RegisterNotificationServiceHandler(server, NewNotificationService(pushes))
 	notificationv1connect.RegisterDeviceTokenServiceHandler(server, NewDeviceTokenService(deviceTokens))
 
 	return func(mux *http.ServeMux) {
