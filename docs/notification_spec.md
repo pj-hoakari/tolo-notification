@@ -41,6 +41,7 @@ message SendPushRequest {
   string event_id = 1;
   repeated string recipient_user_ids = 2;  // 接続状態が閉のスタッフ
   PushMessage message = 3;
+  string tenant_id = 4;  // 必須。event_id の属するテナント
 }
 
 // 通知はメッセージ・提案の「到着」を伝える（本文の詳細はアプリを開いて Realtime／参照系で取得）
@@ -69,5 +70,8 @@ enum PushStatus {
 ## 補足
 
 - デバイストークンの管理 RPC は本サービスが持つ（FCM の詳細を本サービスに隠蔽する）
+- SendPush は対象のテナントとイベントをリクエストの `tenant_id` と `event_id` で受け取る（ADR-0040）
+  `tenant_id` か `event_id` が空の要求は `invalid_argument` を返す。クレームに `tenant_id`／`event_id` があればリクエストと突合し、不一致は `permission_denied` を返す
+  Operation がマシン起点の `token_use=service` で呼ぶときはクレームを持たず、突合できない。この場合は境界の強制を要さないメソッドとし（service_gateway.md の「サービス側の検証規約」、ADR-0102）、`event_id` が `tenant_id` に属するかを確かめずに、`tenant_id` のテナントで登録されたデバイスだけへ送る
 - 再送はしない。通知は到着を伝えるベストエフォートの補助機構であり、
   本文は Realtime の FetchDeliveries・参照系 API で必ず取得できる。失敗は応答の `results` で Operation へ返すだけである
