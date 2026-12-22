@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/pj-hoakari/go-service-template/internal/infra/httpapi"
+	"github.com/pj-hoakari/tolo-notification/internal/infra/httpapi"
 )
 
 func request(t *testing.T, handler http.Handler, method, path string) (int, string) {
@@ -61,7 +61,7 @@ func TestUnknownPathIsNotFound(t *testing.T) {
 
 	handler := httpapi.NewHandler(httpapi.HealthRoutes())
 
-	got, _ := request(t, handler, http.MethodPost, "/greet.v1.GreetService/Greet")
+	got, _ := request(t, handler, http.MethodPost, "/tolo.notification.v1.NotificationService/SendPush")
 	if want := http.StatusNotFound; got != want {
 		t.Fatalf("status = %d, want %d", got, want)
 	}

@@ -174,12 +174,12 @@ func TestDerivedHandlersKeepTraceFields(t *testing.T) {
 
 		var buf bytes.Buffer
 
-		logger := NewLogger(&buf, Options{Level: slog.LevelInfo, AddSource: false, ProjectID: "example-project"}).With("service", "go-service-template")
+		logger := NewLogger(&buf, Options{Level: slog.LevelInfo, AddSource: false, ProjectID: "example-project"}).With("service", "tolo-notification")
 		logger.ErrorContext(contextWithSampledSpan(t), "internal error")
 
 		entry := decodeLine(t, &buf)
 
-		if got, want := entry["service"], "go-service-template"; got != want {
+		if got, want := entry["service"], "tolo-notification"; got != want {
 			t.Errorf("service = %v, want %q", got, want)
 		}
 
@@ -192,7 +192,7 @@ func TestDerivedHandlersKeepTraceFields(t *testing.T) {
 		var buf bytes.Buffer
 
 		logger := NewLogger(&buf, Options{Level: slog.LevelInfo, AddSource: false, ProjectID: "example-project"}).WithGroup("request")
-		logger.ErrorContext(contextWithSampledSpan(t), "internal error", "method", "Greet")
+		logger.ErrorContext(contextWithSampledSpan(t), "internal error", "method", "SendPush")
 
 		entry := decodeLine(t, &buf)
 
@@ -206,7 +206,7 @@ func TestDerivedHandlersKeepTraceFields(t *testing.T) {
 		}
 
 		// The record's own attributes still belong to the open group.
-		if got, want := group["method"], "Greet"; got != want {
+		if got, want := group["method"], "SendPush"; got != want {
 			t.Errorf("request.method = %v, want %q", got, want)
 		}
 
@@ -222,7 +222,7 @@ func TestDerivedHandlersKeepTraceFields(t *testing.T) {
 
 		var buf bytes.Buffer
 
-		logger := NewLogger(&buf, Options{Level: slog.LevelInfo, AddSource: false, ProjectID: "example-project"}).WithGroup("request").With("method", "Greet")
+		logger := NewLogger(&buf, Options{Level: slog.LevelInfo, AddSource: false, ProjectID: "example-project"}).WithGroup("request").With("method", "SendPush")
 		logger.ErrorContext(contextWithSampledSpan(t), "internal error")
 
 		entry := decodeLine(t, &buf)
@@ -234,7 +234,7 @@ func TestDerivedHandlersKeepTraceFields(t *testing.T) {
 			t.Fatalf("request = %#v, want a group", entry["request"])
 		}
 
-		if got, want := group["method"], "Greet"; got != want {
+		if got, want := group["method"], "SendPush"; got != want {
 			t.Errorf("request.method = %v, want %q", got, want)
 		}
 	})
@@ -413,7 +413,7 @@ func TestEnabledFollowsTheConfiguredLevel(t *testing.T) {
 	var buf bytes.Buffer
 
 	handler := NewHandler(&buf, Options{Level: slog.LevelWarn, AddSource: false, ProjectID: ""})
-	derived := handler.WithAttrs([]slog.Attr{slog.String("service", "go-service-template")}).WithGroup("request")
+	derived := handler.WithAttrs([]slog.Attr{slog.String("service", "tolo-notification")}).WithGroup("request")
 
 	tests := map[string]struct {
 		handler slog.Handler
@@ -467,8 +467,8 @@ func TestSiblingHandlersKeepTheirOwnAttrs(t *testing.T) {
 
 	var buf bytes.Buffer
 
-	shared := NewLogger(&buf, Options{Level: slog.LevelInfo, AddSource: false, ProjectID: ""}).With("service", "go-service-template")
-	shared.With("rpc", "Greet").Info("first")
+	shared := NewLogger(&buf, Options{Level: slog.LevelInfo, AddSource: false, ProjectID: ""}).With("service", "tolo-notification")
+	shared.With("rpc", "SendPush").Info("first")
 	shared.With("tenant", "acme").Info("second")
 
 	entries := decodeLines(t, &buf)
@@ -479,12 +479,12 @@ func TestSiblingHandlersKeepTheirOwnAttrs(t *testing.T) {
 	first, second := entries[0], entries[1]
 
 	for _, entry := range entries {
-		if got, want := entry["service"], "go-service-template"; got != want {
+		if got, want := entry["service"], "tolo-notification"; got != want {
 			t.Errorf("service = %v, want %q", got, want)
 		}
 	}
 
-	if got, want := first["rpc"], "Greet"; got != want {
+	if got, want := first["rpc"], "SendPush"; got != want {
 		t.Errorf("rpc = %v, want %q", got, want)
 	}
 
@@ -509,7 +509,7 @@ func TestHandleIsSafeForConcurrentUse(t *testing.T) {
 	const goroutines = 64
 
 	writer := &syncWriter{}
-	logger := NewLogger(writer, Options{Level: slog.LevelInfo, AddSource: false, ProjectID: "example-project"}).With("service", "go-service-template").WithGroup("request")
+	logger := NewLogger(writer, Options{Level: slog.LevelInfo, AddSource: false, ProjectID: "example-project"}).With("service", "tolo-notification").WithGroup("request")
 	ctx := contextWithSampledSpan(t)
 
 	var wg sync.WaitGroup
@@ -534,7 +534,7 @@ func TestHandleIsSafeForConcurrentUse(t *testing.T) {
 	for _, entry := range entries {
 		assertTraceFields(t, entry, "projects/example-project/traces/"+testTraceID)
 
-		if got, want := entry["service"], "go-service-template"; got != want {
+		if got, want := entry["service"], "tolo-notification"; got != want {
 			t.Errorf("service = %v, want %q", got, want)
 		}
 

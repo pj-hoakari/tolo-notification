@@ -17,11 +17,10 @@ import (
 	"github.com/pj-hoakari/internal-jwt-handling/jwtgen"
 	"github.com/pj-hoakari/internal-jwt-handling/verifier"
 
-	greetv1 "github.com/pj-hoakari/go-service-template/gen/greet/v1"
-	"github.com/pj-hoakari/go-service-template/gen/greet/v1/greetv1connect"
-	"github.com/pj-hoakari/go-service-template/internal/application"
-	"github.com/pj-hoakari/go-service-template/internal/domain"
-	"github.com/pj-hoakari/go-service-template/internal/tenantctx"
+	notificationv1 "github.com/pj-hoakari/tolo-notification/gen/tolo/notification/v1"
+	"github.com/pj-hoakari/tolo-notification/gen/tolo/notification/v1/notificationv1connect"
+	"github.com/pj-hoakari/tolo-notification/internal/application"
+	"github.com/pj-hoakari/tolo-notification/internal/tenantctx"
 )
 
 // newTestJWKSURL serves keys from an httptest endpoint, mirroring the Service
@@ -46,44 +45,14 @@ func newTestJWKSURL(t *testing.T, keys internaljwt.JWKS) string {
 func newTestVerifier(t *testing.T, keys internaljwt.JWKS) *verifier.Verifier {
 	t.Helper()
 
+	return newTestVerifierForURL(t, newTestJWKSURL(t, keys))
+}
+
+func newTestVerifierForURL(t *testing.T, jwksURL string) *verifier.Verifier {
+	t.Helper()
+
 	// The cooldowns are collapsed so that a refresh on an unknown kid is never
 	// held off within a test run.
-	cache, err := jwks.New(jwks.Config{
-		URL:             newTestJWKSURL(t, keys),
-		RefreshCooldown: time.Nanosecond,
-		FailureCooldown: time.Nanosecond,
-	})
-	if err != nil {
-		t.Fatalf("create JWKS cache: %v", err)
-	}
-
-	tokenVerifier, err := verifier.New(DefaultInternalJWTIssuer, DefaultInternalJWTAudience, cache)
-	if err != nil {
-		t.Fatalf("create internal JWT verifier: %v", err)
-	}
-
-	return tokenVerifier
-}
-
-// newTestHandler builds a handler serving the production service routes wired
-// to a verifier trusting keys, serving greetService.
-func newTestHandler(t *testing.T, keys internaljwt.JWKS, greetService application.GreetUseCases) http.Handler {
-	t.Helper()
-
-	routes, err := RoutesWithVerifier(greetService, newTestVerifier(t, keys))
-	if err != nil {
-		t.Fatalf("RoutesWithVerifier() error = %v", err)
-	}
-
-	mux := http.NewServeMux()
-	routes(mux)
-
-	return mux
-}
-
-func newTestHandlerForJWKSURL(t *testing.T, jwksURL string, greetService application.GreetUseCases) http.Handler {
-	t.Helper()
-
 	cache, err := jwks.New(jwks.Config{
 		URL:             jwksURL,
 		RefreshCooldown: time.Nanosecond,
@@ -99,45 +68,129 @@ func newTestHandlerForJWKSURL(t *testing.T, jwksURL string, greetService applica
 		t.Fatalf("create internal JWT verifier: %v", err)
 	}
 
-	routes, err := RoutesWithVerifier(greetService, tokenVerifier)
-	if err != nil {
-		t.Fatalf("RoutesWithVerifier() error = %v", err)
+	return tokenVerifier
+}
+
+const (
+	testTenantPublicID = "a1b2c3d4e5f60718"
+	testEventPublicID  = "0f1e2d3c4b5a6978"
+	testSubject        = "staff-user-1"
+)
+
+var tenantToken = jwtgen.Config{
+	TokenUse:       internaljwt.TokenUseTenantAccess,
+	Subject:        testSubject,
+	TenantPublicID: testTenantPublicID,
+	Scope:          "tenant.read",
+}
+
+func with(config jwtgen.Config, change func(*jwtgen.Config)) jwtgen.Config {
+	change(&config)
+
+	return config
+}
+
+// mintInternalJWT issues an internal JWT signed by a fresh key, returning the
+// Authorization header value and the JWKS document publishing the key.
+func mintInternalJWT(t *testing.T, config jwtgen.Config) (string, internaljwt.JWKS) {
+	t.Helper()
+
+	config.Issuer = DefaultInternalJWTIssuer
+	config.KeyID = "test-key"
+	config.TTL = time.Hour
+
+	if config.Audience == "" {
+		config.Audience = DefaultInternalJWTAudience
 	}
 
-	mux := http.NewServeMux()
-	routes(mux)
-
-	return mux
-}
-
-// mintInternalJWT issues an internal JWT for the issuer and audience this
-// service verifies against.
-func mintInternalJWT(t *testing.T, tokenUse, scope, tenantPublicID string) (string, internaljwt.JWKS) {
-	t.Helper()
-
-	return mintInternalJWTFor(t, DefaultInternalJWTIssuer, DefaultInternalJWTAudience, tokenUse, scope, tenantPublicID)
-}
-
-// mintInternalJWTFor issues an internal JWT signed by a fresh key, returning
-// the Authorization header value and the JWKS document publishing the key. An
-// empty tenantPublicID omits the tenant_id claim.
-func mintInternalJWTFor(t *testing.T, issuer, audience, tokenUse, scope, tenantPublicID string) (string, internaljwt.JWKS) {
-	t.Helper()
-
-	output, err := jwtgen.Generate(jwtgen.Config{
-		Issuer:         issuer,
-		Audience:       audience,
-		TokenUse:       tokenUse,
-		TenantPublicID: tenantPublicID,
-		Scope:          scope,
-		KeyID:          "test-key",
-		TTL:            time.Hour,
-	})
+	output, err := jwtgen.Generate(config)
 	if err != nil {
 		t.Fatalf("generate internal JWT: %v", err)
 	}
 
 	return "Bearer " + output.Token, output.JWKS
+}
+
+type fakeDeviceTokens struct {
+	tenantPublicID, subject, deviceID, fcmToken string
+	err                                         error
+}
+
+func (f *fakeDeviceTokens) Register(ctx context.Context, deviceID, fcmToken string) error {
+	f.tenantPublicID, _ = tenantctx.TenantPublicIDFromContext(ctx)
+	f.subject, _ = tenantctx.SubjectFromContext(ctx)
+	f.deviceID, f.fcmToken = deviceID, fcmToken
+
+	return f.err
+}
+
+func (f *fakeDeviceTokens) Unregister(ctx context.Context, deviceID string) error {
+	return f.Register(ctx, deviceID, "")
+}
+
+func newTestClient(t *testing.T, routes func(*http.ServeMux)) *connectrpc.Client {
+	t.Helper()
+
+	mux := http.NewServeMux()
+	routes(mux)
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	return connectrpc.NewClient(connecthttp.NewTransport(server.Client(), server.URL))
+}
+
+func newVerifiedClient(t *testing.T, tokenVerifier *verifier.Verifier, deviceTokens *fakeDeviceTokens) *connectrpc.Client {
+	t.Helper()
+
+	return newVerifiedClientFor(t, tokenVerifier, &fakePushes{}, deviceTokens)
+}
+
+func newVerifiedClientFor(
+	t *testing.T,
+	tokenVerifier *verifier.Verifier,
+	pushes application.PushUseCases,
+	deviceTokens application.DeviceTokenUseCases,
+) *connectrpc.Client {
+	t.Helper()
+
+	routes, err := RoutesWithVerifier(tokenVerifier, pushes, deviceTokens)
+	if err != nil {
+		t.Fatalf("RoutesWithVerifier() error = %v", err)
+	}
+
+	return newTestClient(t, routes)
+}
+
+func authorized(authorization string) context.Context {
+	ctx, info := connectrpc.NewClientContext(context.Background())
+	if authorization != "" {
+		info.RequestHeader().Set("Authorization", authorization)
+	}
+
+	return ctx
+}
+
+func registerDevice(client *connectrpc.Client, authorization string) error {
+	_, err := notificationv1connect.NewDeviceTokenServiceClient(client).RegisterDeviceToken(
+		authorized(authorization), &notificationv1.RegisterDeviceTokenRequest{DeviceId: "phone", FcmToken: "token-1"})
+
+	return err
+}
+
+func unregisterDevice(client *connectrpc.Client, authorization string) error {
+	_, err := notificationv1connect.NewDeviceTokenServiceClient(client).UnregisterDeviceToken(
+		authorized(authorization), &notificationv1.UnregisterDeviceTokenRequest{DeviceId: "phone"})
+
+	return err
+}
+
+func assertCode(t *testing.T, err error, want connectrpc.Code) {
+	t.Helper()
+
+	if got := connectrpc.CodeOf(err); err == nil || got != want {
+		t.Errorf("error = %v, want code %v", err, want)
+	}
 }
 
 func TestRoutesWithJWTSettings(t *testing.T) {
@@ -146,34 +199,18 @@ func TestRoutesWithJWTSettings(t *testing.T) {
 	t.Run("verifies a token against the JWKS the settings locate", func(t *testing.T) {
 		t.Parallel()
 
-		authorization, keys := mintInternalJWT(t, internaljwt.TokenUseTenantAccess, "greeting.read", "a1b2c3d4e5f60718")
+		authorization, keys := mintInternalJWT(t, tenantToken)
 
 		settings := DefaultJWTSettings()
 		settings.JWKSURL = newTestJWKSURL(t, keys)
 
-		routes, err := RoutesWithJWTSettings(application.NewGreetService(), settings)
+		routes, err := RoutesWithJWTSettings(settings, &fakePushes{}, &fakeDeviceTokens{})
 		if err != nil {
 			t.Fatalf("RoutesWithJWTSettings() error = %v", err)
 		}
 
-		mux := http.NewServeMux()
-		routes(mux)
-
-		httpServer := httptest.NewServer(mux)
-		t.Cleanup(httpServer.Close)
-		client := greetv1connect.NewGreetServiceClient(connectrpc.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
-
-		req := &greetv1.GreetRequest{Name: "Ada"}
-		ctx, info := connectrpc.NewClientContext(context.Background())
-		info.RequestHeader().Set("Authorization", authorization)
-
-		res, err := client.Greet(ctx, req)
-		if err != nil {
-			t.Fatalf("Greet() error = %v", err)
-		}
-
-		if got, want := res.GetGreeting(), "Hello, Ada!"; got != want {
-			t.Errorf("Greeting = %q, want %q", got, want)
+		if err := registerDevice(newTestClient(t, routes), authorization); err != nil {
+			t.Errorf("RegisterDeviceToken() error = %v", err)
 		}
 	})
 
@@ -183,88 +220,87 @@ func TestRoutesWithJWTSettings(t *testing.T) {
 		settings := DefaultJWTSettings()
 		settings.JWKSURL = ""
 
-		_, err := RoutesWithJWTSettings(application.NewGreetService(), settings)
+		_, err := RoutesWithJWTSettings(settings, &fakePushes{}, &fakeDeviceTokens{})
 		if !errors.Is(err, jwks.ErrMissingURL) {
 			t.Fatalf("RoutesWithJWTSettings() error = %v, want %v", err, jwks.ErrMissingURL)
 		}
 	})
 }
 
-func TestGreetServiceAuthz(t *testing.T) {
+func TestDeviceTokenRPCsPassTheCallerAndTheRequest(t *testing.T) {
 	t.Parallel()
 
-	authorization, keys := mintInternalJWT(t, internaljwt.TokenUseTenantAccess, "greeting.read", "a1b2c3d4e5f60718")
-	httpServer := httptest.NewServer(newTestHandler(t, keys, application.NewGreetService()))
-	t.Cleanup(httpServer.Close)
-	client := greetv1connect.NewGreetServiceClient(connectrpc.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
+	authorization, keys := mintInternalJWT(t, tenantToken)
+	deviceTokens := &fakeDeviceTokens{}
+	client := newVerifiedClient(t, newTestVerifier(t, keys), deviceTokens)
 
-	t.Run("rejects missing bearer token", func(t *testing.T) {
-		_, err := client.Greet(context.Background(), &greetv1.GreetRequest{Name: "Ada"})
-		if connectrpc.CodeOf(err) != connectrpc.CodeUnauthenticated {
-			t.Fatalf("Greet() error code = %v, want %v", connectrpc.CodeOf(err), connectrpc.CodeUnauthenticated)
-		}
-	})
+	if err := registerDevice(client, authorization); err != nil {
+		t.Fatalf("RegisterDeviceToken() error = %v", err)
+	}
 
-	t.Run("accepts internal JWT with required scope", func(t *testing.T) {
-		req := &greetv1.GreetRequest{Name: "Ada"}
-		ctx, info := connectrpc.NewClientContext(context.Background())
-		info.RequestHeader().Set("Authorization", authorization)
+	if want := (fakeDeviceTokens{testTenantPublicID, testSubject, "phone", "token-1", nil}); *deviceTokens != want {
+		t.Errorf("registered = %+v, want %+v", *deviceTokens, want)
+	}
 
-		res, err := client.Greet(ctx, req)
-		if err != nil {
-			t.Fatalf("Greet() error = %v", err)
-		}
+	if err := unregisterDevice(client, authorization); err != nil {
+		t.Fatalf("UnregisterDeviceToken() error = %v", err)
+	}
 
-		if got, want := res.GetGreeting(), "Hello, Ada!"; got != want {
-			t.Errorf("Greeting = %q, want %q", got, want)
-		}
-	})
-}
-
-func TestGreetServiceAuthzRejectsMissingScope(t *testing.T) {
-	t.Parallel()
-
-	authorization, keys := mintInternalJWT(t, internaljwt.TokenUseTenantAccess, "greeting.write", "a1b2c3d4e5f60718")
-	httpServer := httptest.NewServer(newTestHandler(t, keys, application.NewGreetService()))
-	t.Cleanup(httpServer.Close)
-	client := greetv1connect.NewGreetServiceClient(connectrpc.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
-
-	req := &greetv1.GreetRequest{Name: "Ada"}
-	ctx, info := connectrpc.NewClientContext(context.Background())
-	info.RequestHeader().Set("Authorization", authorization)
-
-	_, err := client.Greet(ctx, req)
-	if got, want := connectrpc.CodeOf(err), connectrpc.CodePermissionDenied; got != want {
-		t.Fatalf("Greet() error code = %v, want %v", got, want)
+	if want := (fakeDeviceTokens{testTenantPublicID, testSubject, "phone", "", nil}); *deviceTokens != want {
+		t.Errorf("unregistered = %+v, want %+v", *deviceTokens, want)
 	}
 }
 
-func TestGreetServiceAuthzRejectsUnknownSigningKey(t *testing.T) {
+func TestDeviceTokenServiceAuthz(t *testing.T) {
 	t.Parallel()
 
-	// The handler trusts a JWKS publishing neither the key nor the kid that
-	// signed the token below.
-	_, trustedKeys := mintInternalJWT(t, internaljwt.TokenUseTenantAccess, "greeting.read", "a1b2c3d4e5f60718")
+	for name, tt := range map[string]struct {
+		token jwtgen.Config
+		want  connectrpc.Code
+	}{
+		"missing scope": {with(tenantToken, func(c *jwtgen.Config) { c.Scope = "tenant.write" }), connectrpc.CodePermissionDenied},
+		"event token": {with(tenantToken, func(c *jwtgen.Config) {
+			c.TokenUse = internaljwt.TokenUseEventAccess
+			c.EventPublicID = testEventPublicID
+		}), connectrpc.CodeUnauthenticated},
+		"service token":    {jwtgen.Config{TokenUse: internaljwt.TokenUseService, Subject: "tolo-operation"}, connectrpc.CodeUnauthenticated},
+		"another audience": {with(tenantToken, func(c *jwtgen.Config) { c.Audience = "other-service" }), connectrpc.CodeUnauthenticated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			authorization, keys := mintInternalJWT(t, tt.token)
+			client := newVerifiedClient(t, newTestVerifier(t, keys), &fakeDeviceTokens{})
+
+			assertCode(t, registerDevice(client, authorization), tt.want)
+			assertCode(t, unregisterDevice(client, authorization), tt.want)
+		})
+	}
+}
+
+func TestAuthzRejectsMissingBearerToken(t *testing.T) {
+	t.Parallel()
+
+	_, keys := mintInternalJWT(t, tenantToken)
+
+	assertCode(t, registerDevice(newVerifiedClient(t, newTestVerifier(t, keys), &fakeDeviceTokens{}), ""), connectrpc.CodeUnauthenticated)
+}
+
+func TestAuthzRejectsUnknownSigningKey(t *testing.T) {
+	t.Parallel()
+
+	_, trustedKeys := mintInternalJWT(t, tenantToken)
 	for i := range trustedKeys.Keys {
 		trustedKeys.Keys[i].KeyID = "other-key"
 	}
 
-	foreignAuthorization, _ := mintInternalJWT(t, internaljwt.TokenUseTenantAccess, "greeting.read", "a1b2c3d4e5f60718")
-	httpServer := httptest.NewServer(newTestHandler(t, trustedKeys, application.NewGreetService()))
-	t.Cleanup(httpServer.Close)
-	client := greetv1connect.NewGreetServiceClient(connectrpc.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
+	foreignAuthorization, _ := mintInternalJWT(t, tenantToken)
+	client := newVerifiedClient(t, newTestVerifier(t, trustedKeys), &fakeDeviceTokens{})
 
-	req := &greetv1.GreetRequest{Name: "Ada"}
-	ctx, info := connectrpc.NewClientContext(context.Background())
-	info.RequestHeader().Set("Authorization", foreignAuthorization)
-
-	_, err := client.Greet(ctx, req)
-	if got, want := connectrpc.CodeOf(err), connectrpc.CodeUnauthenticated; got != want {
-		t.Fatalf("Greet() error code = %v, want %v", got, want)
-	}
+	assertCode(t, registerDevice(client, foreignAuthorization), connectrpc.CodeUnauthenticated)
 }
 
-func TestGreetServiceAuthzUnavailableWhenJWKSUnreachable(t *testing.T) {
+func TestAuthzUnavailableWhenJWKSUnreachable(t *testing.T) {
 	t.Parallel()
 
 	jwksServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -272,97 +308,8 @@ func TestGreetServiceAuthzUnavailableWhenJWKSUnreachable(t *testing.T) {
 	}))
 	t.Cleanup(jwksServer.Close)
 
-	authorization, _ := mintInternalJWT(t, internaljwt.TokenUseTenantAccess, "greeting.read", "a1b2c3d4e5f60718")
-	httpServer := httptest.NewServer(newTestHandlerForJWKSURL(t, jwksServer.URL, application.NewGreetService()))
-	t.Cleanup(httpServer.Close)
-	client := greetv1connect.NewGreetServiceClient(connectrpc.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
+	authorization, _ := mintInternalJWT(t, tenantToken)
+	client := newVerifiedClient(t, newTestVerifierForURL(t, jwksServer.URL), &fakeDeviceTokens{})
 
-	req := &greetv1.GreetRequest{Name: "Ada"}
-	ctx, info := connectrpc.NewClientContext(context.Background())
-	info.RequestHeader().Set("Authorization", authorization)
-
-	_, err := client.Greet(ctx, req)
-	if got, want := connectrpc.CodeOf(err), connectrpc.CodeUnavailable; got != want {
-		t.Fatalf("Greet() error code = %v, want %v", got, want)
-	}
-}
-
-func TestGreetServiceAuthzRejectsServiceToken(t *testing.T) {
-	t.Parallel()
-
-	// AUTH_LEVEL_AUTHENTICATED admits the default token_use only, so a service
-	// token is not a credential for this RPC.
-	authorization, keys := mintInternalJWT(t, internaljwt.TokenUseService, "", "")
-	httpServer := httptest.NewServer(newTestHandler(t, keys, application.NewGreetService()))
-	t.Cleanup(httpServer.Close)
-	client := greetv1connect.NewGreetServiceClient(connectrpc.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
-
-	req := &greetv1.GreetRequest{Name: "Ada"}
-	ctx, info := connectrpc.NewClientContext(context.Background())
-	info.RequestHeader().Set("Authorization", authorization)
-
-	_, err := client.Greet(ctx, req)
-	if got, want := connectrpc.CodeOf(err), connectrpc.CodeUnauthenticated; got != want {
-		t.Fatalf("Greet() error code = %v, want %v", got, want)
-	}
-}
-
-func TestGreetServiceAuthzRejectsAudienceMismatch(t *testing.T) {
-	t.Parallel()
-
-	// The token names another service as its audience, so it is not a
-	// credential this service may accept even though the key verifies.
-	authorization, keys := mintInternalJWTFor(
-		t,
-		DefaultInternalJWTIssuer,
-		"other-service",
-		internaljwt.TokenUseTenantAccess,
-		"greeting.read",
-		"a1b2c3d4e5f60718",
-	)
-	httpServer := httptest.NewServer(newTestHandler(t, keys, application.NewGreetService()))
-	t.Cleanup(httpServer.Close)
-	client := greetv1connect.NewGreetServiceClient(connectrpc.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
-
-	req := &greetv1.GreetRequest{Name: "Ada"}
-	ctx, info := connectrpc.NewClientContext(context.Background())
-	info.RequestHeader().Set("Authorization", authorization)
-
-	_, err := client.Greet(ctx, req)
-	if got, want := connectrpc.CodeOf(err), connectrpc.CodeUnauthenticated; got != want {
-		t.Fatalf("Greet() error code = %v, want %v", got, want)
-	}
-}
-
-// tenantEchoService greets the tenant public ID found in the request context,
-// letting the test observe the verified tenant_id claim reaching the handler
-// without changing the real greet service.
-type tenantEchoService struct{}
-
-func (tenantEchoService) Greet(ctx context.Context, _ application.GreetInput) (domain.Greeting, error) {
-	tenantPublicID, _ := tenantctx.TenantPublicIDFromContext(ctx)
-
-	return domain.NewGreeting(tenantPublicID)
-}
-
-func TestGreetServiceInjectsTenantPublicID(t *testing.T) {
-	t.Parallel()
-
-	authorization, keys := mintInternalJWT(t, internaljwt.TokenUseTenantAccess, "greeting.read", "a1b2c3d4e5f60718")
-	httpServer := httptest.NewServer(newTestHandler(t, keys, tenantEchoService{}))
-	t.Cleanup(httpServer.Close)
-	client := greetv1connect.NewGreetServiceClient(connectrpc.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
-
-	req := &greetv1.GreetRequest{Name: "Ada"}
-	ctx, info := connectrpc.NewClientContext(context.Background())
-	info.RequestHeader().Set("Authorization", authorization)
-
-	res, err := client.Greet(ctx, req)
-	if err != nil {
-		t.Fatalf("Greet() error = %v", err)
-	}
-
-	if got, want := res.GetGreeting(), "Hello, a1b2c3d4e5f60718!"; got != want {
-		t.Errorf("tenant ID echoed by handler = %q, want %q", got, want)
-	}
+	assertCode(t, registerDevice(client, authorization), connectrpc.CodeUnavailable)
 }

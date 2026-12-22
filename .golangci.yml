@@ -44,6 +44,7 @@ linters:
                 - 'net/http\.Server'
                 - 'net/http\.Client'
                 - 'net/http\.Transport'
+                - 'firebase\.google\.com/go/v4/messaging\.(Message|AndroidConfig|AndroidNotification)'
         wsl_v5:
             allow-first-in-block: true
             allow-whole-block: false

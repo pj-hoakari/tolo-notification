@@ -13,54 +13,40 @@ import (
 	connectrpc "connectrpc.com/connect/v2"
 	"go.opentelemetry.io/otel/trace"
 
-	greetv1 "github.com/pj-hoakari/go-service-template/gen/greet/v1"
-	"github.com/pj-hoakari/go-service-template/internal/application"
-	"github.com/pj-hoakari/go-service-template/internal/domain"
-	"github.com/pj-hoakari/go-service-template/internal/logging"
+	notificationv1 "github.com/pj-hoakari/tolo-notification/gen/tolo/notification/v1"
+	"github.com/pj-hoakari/tolo-notification/internal/domain"
+	dbinfra "github.com/pj-hoakari/tolo-notification/internal/infra/db"
+	"github.com/pj-hoakari/tolo-notification/internal/logging"
+	"github.com/pj-hoakari/tolo-notification/internal/tenantctx"
 )
 
-func TestServiceGreet(t *testing.T) {
+func TestClientErrorsAreAnsweredWithAFixedMessage(t *testing.T) {
 	t.Parallel()
 
-	service := NewService(application.NewGreetService())
-
-	res, err := service.Greet(context.Background(), &greetv1.GreetRequest{Name: "Ada"})
-	if err != nil {
-		t.Fatalf("Greet() error = %v", err)
-	}
-
-	if got, want := res.GetGreeting(), "Hello, Ada!"; got != want {
-		t.Errorf("Greeting = %q, want %q", got, want)
-	}
-}
-
-func TestServiceGreetRejectsMissingName(t *testing.T) {
-	t.Parallel()
-
-	service := NewService(application.NewGreetService())
-
-	_, err := service.Greet(context.Background(), &greetv1.GreetRequest{})
-	if got, want := connectrpc.CodeOf(err), connectrpc.CodeInvalidArgument; got != want {
-		t.Fatalf("Greet() error code = %v, want %v", got, want)
-	}
-}
-
-func TestServiceGreetAnswersAClientErrorWithAFixedMessage(t *testing.T) {
-	t.Parallel()
-
-	for name, cause := range map[string]error{
-		"wrapped": fmt.Errorf("build greeting: %w", domain.ErrGreetingNameRequired),
-		"joined":  errors.Join(errors.New("ERROR: deadlock detected (SQLSTATE 40P01)"), domain.ErrGreetingNameRequired),
+	for name, tt := range map[string]struct {
+		cause   error
+		code    connectrpc.Code
+		message string
+	}{
+		"device ID":  {domain.ErrInvalidDeviceID, connectrpc.CodeInvalidArgument, "device_id must be 1 to 255 bytes and not blank"},
+		"FCM token":  {fmt.Errorf("wrapped: %w", domain.ErrInvalidFCMToken), connectrpc.CodeInvalidArgument, "fcm_token must be 1 to 2048 bytes and not blank"},
+		"no tenant":  {tenantctx.ErrMissing, connectrpc.CodePermissionDenied, "tenant ID is missing from the token"},
+		"no subject": {tenantctx.ErrSubjectMissing, connectrpc.CodePermissionDenied, "subject is missing from the token"},
+		"deadlock":   {errors.Join(errors.New("SQLSTATE 40P01"), dbinfra.ErrTransactionAborted), connectrpc.CodeAborted, "transaction aborted; retry"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			service := NewService(failingGreetService{err: cause})
-
-			_, err := service.Greet(context.Background(), &greetv1.GreetRequest{Name: "Ada"})
-			assertConnectError(t, err, connectrpc.CodeInvalidArgument, "name is required")
+			assertConnectError(t, registerFailingWith(context.Background(), tt.cause), tt.code, tt.message)
 		})
 	}
+}
+
+func registerFailingWith(ctx context.Context, cause error) error {
+	_, err := NewDeviceTokenService(&fakeDeviceTokens{err: cause}).
+		RegisterDeviceToken(ctx, &notificationv1.RegisterDeviceTokenRequest{})
+
+	return err
 }
 
 // TestInternalErrorHidesDetail keeps the cause of an internal failure out of
@@ -68,18 +54,17 @@ func TestServiceGreetAnswersAClientErrorWithAFixedMessage(t *testing.T) {
 // parallel: it reads the log back through the process-wide default logger.
 func TestInternalErrorHidesDetail(t *testing.T) {
 	logs := captureLog(t)
-	service := NewService(failingGreetService{err: errors.New("secret detail")})
 
 	ctx := withSampledSpan(t, context.Background())
 
-	_, err := service.Greet(ctx, &greetv1.GreetRequest{Name: "Ada"})
+	err := registerFailingWith(ctx, errors.New("secret detail"))
 	if got, want := connectrpc.CodeOf(err), connectrpc.CodeInternal; got != want {
-		t.Fatalf("Greet() error code = %v, want %v", got, want)
+		t.Fatalf("RegisterDeviceToken() error code = %v, want %v", got, want)
 	}
 
 	var connectErr *connectrpc.Error
 	if !errors.As(err, &connectErr) {
-		t.Fatalf("Greet() error = %v, want a Connect error", err)
+		t.Fatalf("RegisterDeviceToken() error = %v, want a Connect error", err)
 	}
 
 	if got, want := connectErr.Message(), "internal error"; got != want {
@@ -123,15 +108,13 @@ func TestCanceledRequestIsNotLogged(t *testing.T) {
 		code    connectrpc.Code
 		message string
 	}{
-		{fmt.Errorf("find greeting: %w", context.Canceled), connectrpc.CodeCanceled, "canceled"},
-		{fmt.Errorf("find greeting: %w", context.DeadlineExceeded), connectrpc.CodeDeadlineExceeded, "deadline exceeded"},
+		{fmt.Errorf("register device token: %w", context.Canceled), connectrpc.CodeCanceled, "canceled"},
+		{fmt.Errorf("register device token: %w", context.DeadlineExceeded), connectrpc.CodeDeadlineExceeded, "deadline exceeded"},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {
 			logs := captureLog(t)
-			service := NewService(failingGreetService{err: tc.cause})
 
-			_, err := service.Greet(context.Background(), &greetv1.GreetRequest{Name: "Ada"})
-			assertConnectError(t, err, tc.code, tc.message)
+			assertConnectError(t, registerFailingWith(context.Background(), tc.cause), tc.code, tc.message)
 
 			if logs.Len() != 0 {
 				t.Errorf("log = %q, want nothing logged", logs.String())
@@ -145,7 +128,7 @@ func assertConnectError(t *testing.T, err error, code connectrpc.Code, message s
 
 	var connectErr *connectrpc.Error
 	if !errors.As(err, &connectErr) {
-		t.Fatalf("Greet() error = %v, want a Connect error", err)
+		t.Fatalf("RegisterDeviceToken() error = %v, want a Connect error", err)
 	}
 
 	if got := connectErr.Code(); got != code {
@@ -216,13 +199,4 @@ func withSampledSpan(t *testing.T, ctx context.Context) context.Context {
 		SpanID:     spanID,
 		TraceFlags: trace.FlagsSampled,
 	}))
-}
-
-// failingGreetService is a GreetUseCases whose every call fails with err.
-type failingGreetService struct {
-	err error
-}
-
-func (s failingGreetService) Greet(context.Context, application.GreetInput) (domain.Greeting, error) {
-	return domain.Greeting{}, s.err
 }

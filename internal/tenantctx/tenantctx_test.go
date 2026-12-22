@@ -9,7 +9,7 @@ import (
 
 	internaljwt "github.com/pj-hoakari/internal-jwt-handling"
 
-	"github.com/pj-hoakari/go-service-template/internal/tenantctx"
+	"github.com/pj-hoakari/tolo-notification/internal/tenantctx"
 )
 
 // withTenant returns a context carrying verified claims that authenticate the
@@ -128,53 +128,6 @@ func TestTenantPublicIDFromContext(t *testing.T) {
 	}
 }
 
-func TestEnsure(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name           string
-		ctx            context.Context
-		tenantPublicID string
-		wantErr        error
-	}{
-		{
-			name:           "matches context tenant",
-			ctx:            withTenant(context.Background(), "tenant-public-id"),
-			tenantPublicID: "tenant-public-id",
-			wantErr:        nil,
-		},
-		{
-			name:           "differs from context tenant",
-			ctx:            withTenant(context.Background(), "tenant-public-id"),
-			tenantPublicID: "other-tenant-public-id",
-			wantErr:        tenantctx.ErrMismatch,
-		},
-		{
-			name:           "missing context tenant",
-			ctx:            context.Background(),
-			tenantPublicID: "tenant-public-id",
-			wantErr:        tenantctx.ErrMissing,
-		},
-		{
-			name:           "empty context tenant",
-			ctx:            withTenant(context.Background(), ""),
-			tenantPublicID: "tenant-public-id",
-			wantErr:        tenantctx.ErrMissing,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			err := tenantctx.Ensure(tt.ctx, tt.tenantPublicID)
-			if !errors.Is(err, tt.wantErr) {
-				t.Errorf("Ensure() error = %v, want %v", err, tt.wantErr)
-			}
-		})
-	}
-}
-
 func TestVerifyOwnership(t *testing.T) {
 	t.Parallel()
 
@@ -217,6 +170,27 @@ func TestVerifyOwnership(t *testing.T) {
 			err := tenantctx.VerifyOwnership(tt.ctx, tt.tenantPublicID)
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("VerifyOwnership() error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestVerifyEvent(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		ctx  context.Context
+		want error
+	}{
+		"matches context event":                 {internaljwt.ContextWithClaims(context.Background(), internaljwt.Claims{EventPublicID: "event"}), nil},
+		"differs from context event":            {internaljwt.ContextWithClaims(context.Background(), internaljwt.Claims{EventPublicID: "other"}), tenantctx.ErrEventMismatch},
+		"missing context event is unrestricted": {withTenant(context.Background(), "tenant"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if err := tenantctx.VerifyEvent(tt.ctx, "event"); !errors.Is(err, tt.want) {
+				t.Errorf("VerifyEvent() error = %v, want %v", err, tt.want)
 			}
 		})
 	}

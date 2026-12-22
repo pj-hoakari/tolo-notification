@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package tolo.notification.v1;
+
+import "authz/v1/options.proto";
+
+service NotificationService {
+  rpc SendPush(SendPushRequest) returns (SendPushResponse) {
+    option (authz.v1.auth_policy) = { level: AUTH_LEVEL_INTERNAL };
+  }
+}
+
+service DeviceTokenService {
+  rpc RegisterDeviceToken(RegisterDeviceTokenRequest) returns (RegisterDeviceTokenResponse) {
+    option (authz.v1.auth_policy) = {
+      level: AUTH_LEVEL_AUTHENTICATED
+      required_scopes: "tenant.read"
+      token_uses: "tenant_access"
+    };
+  }
+  rpc UnregisterDeviceToken(UnregisterDeviceTokenRequest) returns (UnregisterDeviceTokenResponse) {
+    option (authz.v1.auth_policy) = {
+      level: AUTH_LEVEL_AUTHENTICATED
+      required_scopes: "tenant.read"
+      token_uses: "tenant_access"
+    };
+  }
+}
+
+message RegisterDeviceTokenRequest {
+  string device_id = 1;
+  string fcm_token = 2;
+}
+message RegisterDeviceTokenResponse {}
+message UnregisterDeviceTokenRequest {
+  string device_id = 1;
+}
+message UnregisterDeviceTokenResponse {}
+
+message SendPushRequest {
+  string event_id = 1;
+  repeated string recipient_user_ids = 2;
+  PushMessage message = 3;
+  string tenant_id = 4;
+}
+message PushMessage {
+  string title = 1;
+  string body = 2;
+  map<string, string> data = 3;
+}
+message SendPushResponse {
+  repeated PushResult results = 1;
+}
+message PushResult {
+  string user_id = 1;
+  string device_id = 2;
+  PushStatus status = 3;
+  string failure_reason = 4;
+}
+enum PushStatus {
+  PUSH_STATUS_UNSPECIFIED = 0;
+  PUSH_STATUS_SENT = 1;
+  PUSH_STATUS_FAILED = 2;
+}
